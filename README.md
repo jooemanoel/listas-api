@@ -1,6 +1,6 @@
 # listas-api
 
-API em Express para o app **Listas** ([listas-vue](../listas-vue)). Faz a ponte entre o
+API em Express para o app **Listas** ([listas-web](https://github.com/jooemanoel/listas-web)). Faz a ponte entre o
 front-end e o Firestore: o navegador nunca fala com o banco diretamente.
 
 ## O que mudou em relação ao listas-estatico (Angular)
@@ -48,9 +48,9 @@ Todas recebem e devolvem JSON. Erros vêm como `{ "erro": "mensagem" }`.
 As rotas de `/listas` e `/auth/eu` exigem `Authorization: Bearer <token>`.
 Formato da lista: `{ id, nome, itens: [{ id, nome, marcado }], criadoEm, atualizadoEm }`.
 
-### Sincronização (modo offline do listas-vue)
+### Sincronização (modo offline do listas-web)
 
-O listas-vue registra toda alteração numa fila no aparelho e a envia para
+O listas-web registra toda alteração numa fila no aparelho e a envia para
 `POST /listas/sincronizar`, na ordem em que aconteceu. Online, logo em seguida; offline,
 quando a conexão voltar. Cada operação:
 
@@ -95,7 +95,7 @@ e nomes de listas e itens ficam em maiúsculas.
    `CORS_ORIGINS` (ex.: `https://jooemanoel.github.io`), `FIREBASE_PROJECT_ID`,
    `FIREBASE_CLIENT_EMAIL` e `FIREBASE_PRIVATE_KEY` (cole a chave inteira, com os `\n`).
 3. A API está em `https://listas-api-plum.vercel.app`; se o endereço mudar, ajuste o
-   `.env.production` do listas-vue.
+   `.env.production` do listas-web.
 
 ## Migração dos dados antigos
 
