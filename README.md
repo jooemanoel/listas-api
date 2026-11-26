@@ -46,7 +46,14 @@ Todas recebem e devolvem JSON. Erros vêm como `{ "erro": "mensagem" }`.
 | POST | `/listas/sincronizar` | `{ operacoes }` | `{ listas, excluidas, conflitos, ignoradas }` |
 
 As rotas de `/listas` e `/auth/eu` exigem `Authorization: Bearer <token>`.
-Formato da lista: `{ id, nome, itens: [{ id, nome, marcado }], criadoEm, atualizadoEm }`.
+Formato da lista: `{ id, nome, formato, itens: [{ id, nome, marcado }], criadoEm, atualizadoEm }`.
+
+`formato` é `"itens"` (padrão; listas antigas sem o campo também) ou `"lembretes"`, escolhido em `POST /listas` (`{ nome, formato }`):
+
+| | `itens` | `lembretes` |
+|---|---|---|
+| Nome do item | uma linha, espaços juntados, maiúsculas, até 100 caracteres | texto como foi colado: várias linhas, maiúsculas/minúsculas e emojis; só padroniza quebras de linha, tira espaços no fim das linhas e junta linhas em branco repetidas; até 3000 caracteres |
+| Itens por lista | 500 | 100 (o documento fica bem abaixo de 1 MB no Firestore) |
 
 ### Sincronização (modo offline do listas-web)
 
@@ -60,9 +67,9 @@ quando a conexão voltar. Cada operação:
 
 | `tipo` | campos |
 |---|---|
-| `criarLista` | `listaId` (gerado no aparelho), `nome` |
+| `criarLista` | `listaId` (gerado no aparelho), `nome`, `formato` (opcional) |
 | `excluirLista` | `listaId` |
-| `adicionarItem` | `listaId`, `itemId` (gerado no aparelho), `nome` |
+| `adicionarItem` | `listaId`, `itemId` (gerado no aparelho), `nome` (normalizado conforme o formato da lista) |
 | `marcarItem` | `listaId`, `itemId`, `marcado` |
 | `removerItem` | `listaId`, `itemId` |
 
@@ -75,7 +82,7 @@ quando a conexão voltar. Cada operação:
 - **Operações impossíveis** (item repetido, lista excluída em outro aparelho, limite
   atingido, dados inválidos) são puladas e voltam em `ignoradas: [{ id, motivo }]`, sem
   travar as demais.
-- Até 500 operações e 200 KB por requisição.
+- Até 500 operações e 2 MB por requisição (as demais rotas aceitam até 32 KB).
 
 Como no app antigo, nomes de usuário viram maiúsculas sem acento (`João` → `JOAO`),
 e nomes de listas e itens ficam em maiúsculas.

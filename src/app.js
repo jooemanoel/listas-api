@@ -22,9 +22,10 @@ export function criarApp({ repo, config }) {
     })
   );
   // A fila de alterações feitas offline pode ser maior que as demais requisições
-  // (até 500 operações). Esse parser vem antes: com o corpo já lido, o seguinte não lê de novo.
-  app.use("/listas/sincronizar", express.json({ limit: "200kb" }));
-  app.use(express.json({ limit: "10kb" }));
+  // (até 500 operações, e lembretes de até 3000 caracteres). Esse parser vem antes: com o
+  // corpo já lido, o seguinte não lê de novo. A Vercel aceita até 4,5 MB.
+  app.use("/listas/sincronizar", express.json({ limit: "2mb" }));
+  app.use(express.json({ limit: "32kb" }));
 
   // Respostas com dados do usuário nunca devem ficar em cache compartilhado.
   app.use((req, res, next) => {

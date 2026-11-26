@@ -126,6 +126,32 @@ describe("listas e itens", () => {
     assert.equal((await chamar("GET", `/listas/${dados.id}`, { token })).status, 200);
   });
 
+  test("lista de lembretes guarda o texto como foi colado", async () => {
+    const criada = await chamar("POST", "/listas", { token, corpo: { nome: "consultas", formato: "lembretes" } });
+    assert.equal(criada.status, 201);
+    assert.equal(criada.dados.formato, "lembretes");
+    const id = criada.dados.id;
+
+    const colado = "Olá, João!\r\n\r\n\r\n\r\n📅 Data: 24/11 às 16:00   \r\n🩺 Especialidade: Urologia\n";
+    const r = await chamar("POST", `/listas/${id}/itens`, { token, corpo: { nome: colado } });
+    assert.equal(r.status, 200);
+    assert.equal(r.dados.itens[0].nome, "Olá, João!\n\n📅 Data: 24/11 às 16:00\n🩺 Especialidade: Urologia");
+
+    assert.equal((await chamar("POST", `/listas/${id}/itens`, { token, corpo: { nome: colado } })).status, 409);
+    assert.equal((await chamar("POST", `/listas/${id}/itens`, { token, corpo: { nome: "x".repeat(3001) } })).status, 400);
+    assert.equal((await chamar("POST", `/listas/${id}/itens`, { token, corpo: { nome: "x".repeat(3000) } })).status, 200);
+
+    // Listas comuns continuam como antes (e listas sem o campo são "itens").
+    const comum = await chamar("POST", "/listas", { token, corpo: { nome: "comum" } });
+    assert.equal(comum.dados.formato, "itens");
+    assert.equal((await chamar("POST", "/listas", { token, corpo: { nome: "x", formato: "outro" } })).status, 400);
+    const item = await chamar("POST", `/listas/${comum.dados.id}/itens`, { token, corpo: { nome: "a\nb" } });
+    assert.equal(item.dados.itens[0].nome, "A B");
+
+    await chamar("DELETE", `/listas/${id}`, { token });
+    await chamar("DELETE", `/listas/${comum.dados.id}`, { token });
+  });
+
   test("valida nomes de lista e item", async () => {
     assert.equal((await chamar("POST", "/listas", { token, corpo: { nome: "   " } })).status, 400);
     assert.equal((await chamar("POST", "/listas", { token, corpo: { nome: "x".repeat(61) } })).status, 400);
@@ -221,6 +247,19 @@ describe("sincronização (modo offline)", () => {
     ]);
     assert.deepEqual(r.dados.excluidas.sort(), ["listaOffline1", "temporaria"]);
     assert.equal((await chamar("GET", "/listas", { token })).dados.length, 0);
+  });
+
+  test("cria lista de lembretes offline com texto de várias linhas", async () => {
+    const texto = "Consulta 24/11 às 16:00\nDr(a) Marcos";
+    const r = await sincronizar([
+      nova({ tipo: "criarLista", listaId: "lembretesOffline", nome: "lembretes", formato: "lembretes" }),
+      nova({ tipo: "adicionarItem", listaId: "lembretesOffline", itemId: "lem1", nome: texto }),
+    ]);
+    assert.equal(r.status, 200);
+    assert.equal(r.dados.listas[0].formato, "lembretes");
+    assert.equal(r.dados.listas[0].itens[0].nome, texto);
+    const ruim = await sincronizar([nova({ tipo: "criarLista", listaId: "formatoRuim", nome: "x", formato: "x" })]);
+    assert.equal(ruim.dados.ignoradas.length, 1);
   });
 
   test("um usuário não sincroniza nas listas de outro", async () => {

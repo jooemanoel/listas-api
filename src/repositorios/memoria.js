@@ -40,10 +40,10 @@ export function criarRepositorioMemoria() {
       return lista ? copiar(lista) : null;
     },
 
-    async criarLista(usuarioId, nome, id) {
+    async criarLista(usuarioId, nome, id, formato = "itens") {
       if (id && doUsuario(usuarioId).has(id)) return null;
       const agora = new Date().toISOString();
-      const lista = { id: id ?? randomBytes(10).toString("base64url"), nome, itens: [], criadoEm: agora, atualizadoEm: agora };
+      const lista = { id: id ?? randomBytes(10).toString("base64url"), nome, formato, itens: [], criadoEm: agora, atualizadoEm: agora };
       doUsuario(usuarioId).set(lista.id, lista);
       return copiar(lista);
     },

@@ -6,7 +6,8 @@
 //
 // Estrutura:
 //   listas_usuarios/{NOME}                 { nome, senhaHash, criadoEm }
-//   listas_usuarios/{NOME}/listas/{id}     { nome, itens: [{ id, nome, marcado }], criadoEm, atualizadoEm }
+//   listas_usuarios/{NOME}/listas/{id}     { nome, formato, itens: [{ id, nome, marcado }], criadoEm, atualizadoEm }
+//   (formato: "itens" ou "lembretes"; listas antigas não têm o campo e são "itens")
 import { cert, getApps, initializeApp, applicationDefault } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 
@@ -38,6 +39,7 @@ function paraLista(snap) {
   return {
     id: snap.id,
     nome: dados.nome,
+    formato: dados.formato ?? "itens",
     itens: dados.itens ?? [],
     criadoEm: paraIso(dados.criadoEm),
     atualizadoEm: paraIso(dados.atualizadoEm),
@@ -84,16 +86,16 @@ export function criarRepositorioFirestore(db = conectarFirestore()) {
      * Cria a lista. Com `id` (lista criada offline no aparelho), usa esse id e devolve
      * null se ele já existir: reenviar a mesma criação não duplica a lista.
      */
-    async criarLista(usuarioId, nome, id) {
+    async criarLista(usuarioId, nome, id, formato = "itens") {
       const agora = new Date();
       const ref = id ? listas(usuarioId).doc(id) : listas(usuarioId).doc();
       try {
-        await ref.create({ nome, itens: [], criadoEm: agora, atualizadoEm: agora });
+        await ref.create({ nome, formato, itens: [], criadoEm: agora, atualizadoEm: agora });
       } catch (erro) {
         if (erro.code === 6) return null; // ALREADY_EXISTS
         throw erro;
       }
-      return { id: ref.id, nome, itens: [], criadoEm: agora.toISOString(), atualizadoEm: agora.toISOString() };
+      return { id: ref.id, nome, formato, itens: [], criadoEm: agora.toISOString(), atualizadoEm: agora.toISOString() };
     },
 
     async excluirLista(usuarioId, listaId) {

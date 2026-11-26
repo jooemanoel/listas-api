@@ -15,7 +15,58 @@ export const LIMITES = {
   listasPorUsuario: 200,
   itensPorLista: 500,
   operacoesPorSincronizacao: 500,
+  // Lembretes: textos colados (mensagem de consulta, endereço...). Menos itens por lista
+  // para o documento ficar bem abaixo do limite de 1 MB do Firestore.
+  textoLembrete: 3000,
+  lembretesPorLista: 100,
 };
+
+/**
+ * Formato da lista:
+ *   "itens"      compras, tarefas: cada item é uma linha curta em maiúsculas;
+ *   "lembretes"  cada item é um texto livre, guardado como foi escrito (várias linhas,
+ *                maiúsculas e minúsculas, emojis).
+ * Listas antigas não têm o campo e são "itens".
+ */
+export const FORMATOS = ["itens", "lembretes"];
+
+export function validarFormato(corpo) {
+  const formato = corpo?.formato ?? "itens";
+  if (!FORMATOS.includes(formato)) throw new ErroHttp(400, 'Campo "formato" deve ser "itens" ou "lembretes"');
+  return formato;
+}
+
+/**
+ * Texto de um lembrete: mantém linhas, maiúsculas e emojis. Só padroniza as quebras de
+ * linha, tira espaços no fim das linhas, junta 3+ linhas em branco em uma e remove
+ * caracteres de controle.
+ */
+export function normalizarLembrete(valor) {
+  return String(valor ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
+    .replace(/[ \t ]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Nome de um item novo conforme o formato da lista. Lança ErroHttp se for inválido. */
+export function nomeDoItem(formato, valor) {
+  if (formato !== "lembretes") {
+    const nome = normalizarTexto(valor);
+    if (!nome) throw new ErroHttp(400, "Informe o nome");
+    if (nome.length > LIMITES.nomeItem) throw new ErroHttp(400, `O nome deve ter no máximo ${LIMITES.nomeItem} caracteres`);
+    return nome;
+  }
+  const texto = normalizarLembrete(valor);
+  if (!texto) throw new ErroHttp(400, "Escreva o lembrete");
+  if (texto.length > LIMITES.textoLembrete) {
+    throw new ErroHttp(400, `O lembrete deve ter no máximo ${LIMITES.textoLembrete} caracteres`);
+  }
+  return texto;
+}
+
+export const limiteDeItens = (formato) => (formato === "lembretes" ? LIMITES.lembretesPorLista : LIMITES.itensPorLista);
 
 /**
  * Mesmo formato do app antigo: maiúsculas, sem acentos, só letras e espaços.
@@ -105,7 +156,7 @@ export function validarLote(corpo) {
 /**
  * Uma operação da fila do aparelho. Lança ErroHttp se for inválida; quem chama decide
  * se a ignora (para uma operação ruim não travar a fila inteira).
- *   { id, tipo, listaId, base, itemId?, nome?, marcado? }
+ *   { id, tipo, listaId, base, itemId?, nome?, marcado?, formato? }
  * `base` é o atualizadoEm da lista que o aparelho conhecia ao fazer a alteração (ou null).
  */
 export function validarOperacao(op) {
@@ -121,10 +172,15 @@ export function validarOperacao(op) {
   switch (op.tipo) {
     case "criarLista":
       valida.nome = validarNome(op, LIMITES.nomeLista);
+      valida.formato = validarFormato(op);
       break;
     case "adicionarItem":
       valida.itemId = id(op, "itemId");
-      valida.nome = validarNome(op, LIMITES.nomeItem);
+      // O formato da lista só é conhecido ao aplicar: lá o texto é normalizado e validado
+      // (routes/listas.js). Aqui, só o tipo e um teto de tamanho.
+      valida.nome = texto(op, "nome");
+      if (!valida.nome.trim()) throw new ErroHttp(400, "Informe o nome");
+      if (valida.nome.length > LIMITES.textoLembrete * 2) throw new ErroHttp(400, "Texto grande demais");
       break;
     case "marcarItem":
       valida.itemId = id(op, "itemId");

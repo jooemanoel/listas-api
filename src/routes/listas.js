@@ -3,7 +3,17 @@
 import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { exigirLogin } from "../autenticacao.js";
-import { ErroHttp, LIMITES, validarLote, validarMarcado, validarNome, validarOperacao } from "../validacao.js";
+import {
+  ErroHttp,
+  LIMITES,
+  limiteDeItens,
+  nomeDoItem,
+  validarFormato,
+  validarLote,
+  validarMarcado,
+  validarNome,
+  validarOperacao,
+} from "../validacao.js";
 
 const naoEncontrada = () => new ErroHttp(404, "Lista não encontrada");
 
@@ -13,9 +23,21 @@ function acharItem(lista, itemId) {
   return item;
 }
 
-function verificarNovoItem(itens, nome) {
-  if (itens.some((i) => i.nome === nome)) throw new ErroHttp(409, `"${nome}" já está na lista`);
-  if (itens.length >= LIMITES.itensPorLista) throw new ErroHttp(422, `Limite de ${LIMITES.itensPorLista} itens atingido`);
+/** Primeira linha, curta: para mensagens de erro sobre lembretes longos. */
+const resumo = (texto) => {
+  const linha = texto.split("\n")[0];
+  return linha.length > 40 ? `${linha.slice(0, 40)}…` : linha;
+};
+
+/** Normaliza o nome conforme o formato da lista e confere repetição e limite. */
+function verificarNovoItem(lista, itens, bruto) {
+  const nome = nomeDoItem(lista.formato, bruto);
+  if (itens.some((i) => i.nome === nome)) throw new ErroHttp(409, `"${resumo(nome)}" já está na lista`);
+  const limite = limiteDeItens(lista.formato);
+  if (itens.length >= limite) {
+    throw new ErroHttp(422, `Limite de ${limite} ${lista.formato === "lembretes" ? "lembretes" : "itens"} atingido`);
+  }
+  return nome;
 }
 
 /**
@@ -23,12 +45,13 @@ function verificarNovoItem(itens, nome) {
  * Repetir a mesma operação não muda o resultado (o aparelho pode reenviar a fila
  * se a resposta anterior se perdeu no caminho).
  */
-function aplicarOperacaoDeItem(itens, op) {
+function aplicarOperacaoDeItem(lista, itens, op) {
   switch (op.tipo) {
-    case "adicionarItem":
+    case "adicionarItem": {
       if (itens.some((i) => i.id === op.itemId)) return itens; // já aplicada antes
-      verificarNovoItem(itens, op.nome);
-      return [...itens, { id: op.itemId, nome: op.nome, marcado: false }];
+      const nome = verificarNovoItem(lista, itens, op.nome);
+      return [...itens, { id: op.itemId, nome, marcado: false }];
+    }
     case "marcarItem":
       if (!itens.some((i) => i.id === op.itemId)) throw new ErroHttp(404, "Item não existe mais");
       return itens.map((i) => (i.id === op.itemId ? { ...i, marcado: op.marcado } : i));
@@ -54,10 +77,11 @@ export function rotasListas({ repo, config }) {
 
   router.post("/", async (req, res) => {
     const nome = validarNome(req.body, LIMITES.nomeLista);
+    const formato = validarFormato(req.body);
     if ((await repo.contarListas(req.usuario.id)) >= LIMITES.listasPorUsuario) {
       throw new ErroHttp(422, `Limite de ${LIMITES.listasPorUsuario} listas atingido`);
     }
-    res.status(201).json(await repo.criarLista(req.usuario.id, nome));
+    res.status(201).json(await repo.criarLista(req.usuario.id, nome, undefined, formato));
   });
 
   /**
@@ -112,7 +136,9 @@ export function rotasListas({ repo, config }) {
           resultado.excluidas.push(listaId);
           continue;
         }
-        lista = (await repo.criarLista(usuarioId, criacao.nome, listaId)) ?? (await repo.buscarLista(usuarioId, listaId));
+        lista =
+          (await repo.criarLista(usuarioId, criacao.nome, listaId, criacao.formato)) ??
+          (await repo.buscarLista(usuarioId, listaId));
         totalListas++;
       }
 
@@ -142,7 +168,7 @@ export function rotasListas({ repo, config }) {
           let itens = atual.itens;
           for (const op of deItens) {
             try {
-              itens = aplicarOperacaoDeItem(itens, op);
+              itens = aplicarOperacaoDeItem(atual, itens, op);
             } catch (erro) {
               puladas.push({ op, motivo: erro.message });
             }
@@ -173,9 +199,9 @@ export function rotasListas({ repo, config }) {
   // Itens: cada operação devolve a lista inteira atualizada.
 
   router.post("/:id/itens", async (req, res) => {
-    const nome = validarNome(req.body, LIMITES.nomeItem);
+    if (typeof req.body?.nome !== "string") throw new ErroHttp(400, 'Campo "nome" é obrigatório');
     await alterar(req, res, (lista) => {
-      verificarNovoItem(lista.itens, nome);
+      const nome = verificarNovoItem(lista, lista.itens, req.body.nome);
       return [...lista.itens, { id: randomBytes(6).toString("base64url"), nome, marcado: false }];
     });
   });
