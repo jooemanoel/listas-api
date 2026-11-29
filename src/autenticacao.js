@@ -1,47 +1,50 @@
-// Senhas (hash com bcrypt) e tokens (JWT assinado com HS256).
-import bcrypt from "bcryptjs";
+// Login pela conta única (contas-api).
+//
+// Esta API não emite tokens nem guarda senhas: confere, com a chave PÚBLICA da
+// contas-api, se o token foi assinado por ela e se vale para o app "listas". Com a chave
+// pública ninguém consegue criar um token, então ela não é segredo.
+//
+// Transição: os tokens HS256 emitidos por esta API antes da conta única (emissor
+// "listas-api", validade de 30 dias, sem renovação) continuam valendo até vencer. Depois de
+// 2026-12-29 nenhum deles vale mais, e o JWT_SECRET pode ser apagado junto com este trecho.
 import jwt from "jsonwebtoken";
 import { ErroHttp } from "./validacao.js";
 
-// Custo 11: ~2^11 rodadas. Lento o bastante para atrapalhar força bruta,
-// rápido o bastante para um login em função serverless.
-const CUSTO_BCRYPT = 11;
-const EMISSOR = "listas-api";
+const EMISSOR = "contas-api";
+const APP = "listas";
+const EMISSOR_ANTIGO = "listas-api";
 
-export const gerarHash = (senha) => bcrypt.hash(senha, CUSTO_BCRYPT);
-
-// Hash fixo usado quando o usuário não existe: a resposta leva o mesmo tempo
-// nos dois casos, e ninguém descobre quais nomes estão cadastrados pelo relógio.
-const HASH_FALSO = bcrypt.hashSync("senha-que-nao-existe", CUSTO_BCRYPT);
-
-export async function conferirSenha(senha, hash) {
-  const ok = await bcrypt.compare(senha, hash ?? HASH_FALSO);
-  return ok && Boolean(hash);
+/** Na Vercel e no .env as quebras de linha da chave chegam como "\n" literal. */
+export function lerChavePublica(valor = process.env.CONTAS_CHAVE_PUBLICA) {
+  return valor ? valor.replace(/\\n/g, "\n").trim() : null;
 }
 
-export function emitirToken(usuario, { segredo, validade }) {
-  return jwt.sign({ nome: usuario.nome }, segredo, {
-    algorithm: "HS256",
-    subject: usuario.id,
-    issuer: EMISSOR,
-    expiresIn: validade,
-  });
+/** Os dados do token, ou null se ele não vale. O algoritmo é fixado em cada caso. */
+function conferirToken(token, { chavePublica, segredo }) {
+  if (chavePublica) {
+    try {
+      // Impede "alg: none" e tokens HS256 assinados com a chave pública.
+      return jwt.verify(token, chavePublica, { algorithms: ["ES256"], issuer: EMISSOR, audience: APP });
+    } catch {}
+  }
+  if (segredo) {
+    try {
+      return jwt.verify(token, segredo, { algorithms: ["HS256"], issuer: EMISSOR_ANTIGO });
+    } catch {}
+  }
+  return null;
 }
 
-/** Middleware: exige "Authorization: Bearer <token>" e coloca o usuário em req.usuario. */
-export function exigirLogin({ segredo }) {
+/** Middleware: exige "Authorization: Bearer <token>" e coloca a conta em req.usuario. */
+export function exigirLogin(config) {
   return (req, res, next) => {
     const [tipo, token] = (req.get("authorization") ?? "").split(" ");
     if (tipo !== "Bearer" || !token) {
       return next(new ErroHttp(401, "Faça login para continuar"));
     }
-    try {
-      // O algoritmo é fixado: impede tokens forjados com "alg: none" ou outro algoritmo.
-      const dados = jwt.verify(token, segredo, { algorithms: ["HS256"], issuer: EMISSOR });
-      req.usuario = { id: dados.sub, nome: dados.nome };
-      next();
-    } catch {
-      next(new ErroHttp(401, "Sessão expirada. Faça login novamente"));
-    }
+    const dados = conferirToken(token, config);
+    if (!dados?.sub) return next(new ErroHttp(401, "Sessão expirada. Faça login novamente"));
+    req.usuario = { id: dados.sub, nome: dados.nome };
+    next();
   };
 }

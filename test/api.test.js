@@ -2,12 +2,13 @@
 // Rodar: npm test
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { criarApp } from "../src/app.js";
-import { gerarHash } from "../src/autenticacao.js";
 import { criarRepositorioMemoria } from "../src/repositorios/memoria.js";
+import { configDeTeste, tokenAntigoDe, tokenDe } from "./tokens.js";
 
-const config = { segredo: "s".repeat(40), validade: "1h", origens: ["http://localhost:5173"], limiteTentativas: 1000 };
+const config = configDeTeste();
 const repo = criarRepositorioMemoria();
 let servidor;
 let base;
@@ -32,51 +33,38 @@ before(async () => {
 });
 after(() => servidor.close());
 
-describe("autenticação", () => {
-  test("cadastro normaliza o nome, guarda hash e devolve token", async () => {
-    const r = await chamar("POST", "/auth/cadastro", { corpo: { nome: "  João  Emanoel ", senha: "segredo1" } });
-    assert.equal(r.status, 201);
-    assert.equal(r.dados.usuario.nome, "JOAO EMANOEL");
-    assert.ok(r.dados.token);
-
-    const salvo = await repo.buscarUsuario("JOAO EMANOEL");
-    assert.notEqual(salvo.senhaHash, "segredo1");
-    assert.match(salvo.senhaHash, /^\$2[aby]\$11\$/);
-    assert.equal(salvo.senha, undefined);
+describe("autenticação (conta única)", () => {
+  test("aceita o token da contas-api para este app", async () => {
+    const r = await chamar("GET", "/auth/eu", { token: tokenDe("JOAO EMANOEL") });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.dados.usuario, { id: "JOAO EMANOEL", nome: "JOAO EMANOEL" });
   });
 
-  test("cadastro recusa nome repetido, senha curta e corpo inválido", async () => {
-    assert.equal((await chamar("POST", "/auth/cadastro", { corpo: { nome: "joao emanoel", senha: "segredo1" } })).status, 409);
-    assert.equal((await chamar("POST", "/auth/cadastro", { corpo: { nome: "maria", senha: "123" } })).status, 400);
-    assert.equal((await chamar("POST", "/auth/cadastro", { corpo: { nome: 42, senha: "segredo1" } })).status, 400);
-    assert.equal((await chamar("POST", "/auth/cadastro", { corpo: "{quebrado" })).status, 400);
+  test("o token antigo desta API vale até vencer", async () => {
+    assert.equal((await chamar("GET", "/listas", { token: tokenAntigoDe("JOAO EMANOEL") })).status, 200);
+    assert.equal((await chamar("GET", "/listas", { token: tokenAntigoDe("JOAO EMANOEL", { expiresIn: -10 }) })).status, 401);
   });
 
-  test("login: mesma resposta para senha errada e usuário inexistente", async () => {
-    const errada = await chamar("POST", "/auth/login", { corpo: { nome: "JOAO EMANOEL", senha: "outra" } });
-    const inexistente = await chamar("POST", "/auth/login", { corpo: { nome: "NINGUEM", senha: "outra" } });
-    assert.equal(errada.status, 401);
-    assert.deepEqual(errada.dados, inexistente.dados);
-
-    const certa = await chamar("POST", "/auth/login", { corpo: { nome: "joão emanoel", senha: "segredo1" } });
-    assert.equal(certa.status, 200);
-    const eu = await chamar("GET", "/auth/eu", { token: certa.dados.token });
-    assert.deepEqual(eu.dados.usuario, { id: "JOAO EMANOEL", nome: "JOAO EMANOEL" });
+  test("login e cadastro daqui pedem para atualizar o app", async () => {
+    const r = await chamar("POST", "/auth/login", { corpo: { nome: "JOAO EMANOEL", senha: "segredo1" } });
+    assert.equal(r.status, 410);
+    assert.match(r.dados.erro, /Atualize o app/);
+    assert.equal((await chamar("POST", "/auth/cadastro", { corpo: { nome: "Novo", senha: "segredo1" } })).status, 410);
   });
 
-  test("login aceita usuário migrado com senha curta", async () => {
-    await repo.criarUsuario({ id: "ZE", nome: "ZE", senhaHash: await gerarHash("12") });
-    assert.equal((await chamar("POST", "/auth/login", { corpo: { nome: "ze", senha: "12" } })).status, 200);
-  });
-
-  test("rotas protegidas recusam token ausente, forjado, expirado ou com alg none", async () => {
+  test("recusa token ausente, de outra chave, de outro app, vencido, alg none e HS256 com a chave pública", async () => {
     assert.equal((await chamar("GET", "/listas")).status, 401);
-    const forjado = jwt.sign({ nome: "X" }, "outro-segredo-com-mais-de-32-caracteres", { subject: "X", issuer: "listas-api" });
-    assert.equal((await chamar("GET", "/listas", { token: forjado })).status, 401);
-    const expirado = jwt.sign({ nome: "X" }, config.segredo, { subject: "X", issuer: "listas-api", expiresIn: -10 });
-    assert.equal((await chamar("GET", "/listas", { token: expirado })).status, 401);
-    const semAssinatura = jwt.sign({ nome: "X" }, null, { subject: "X", issuer: "listas-api", algorithm: "none" });
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const outraChave = jwt.sign({ nome: "X" }, privateKey, { algorithm: "ES256", subject: "X", issuer: "contas-api", audience: "listas" });
+    assert.equal((await chamar("GET", "/listas", { token: outraChave })).status, 401);
+    assert.equal((await chamar("GET", "/listas", { token: tokenDe("X", { audience: "questoes" }) })).status, 401);
+    assert.equal((await chamar("GET", "/listas", { token: tokenDe("X", { expiresIn: -10 }) })).status, 401);
+    const semAssinatura = jwt.sign({ nome: "X" }, null, { subject: "X", issuer: "contas-api", audience: "listas", algorithm: "none" });
     assert.equal((await chamar("GET", "/listas", { token: semAssinatura })).status, 401);
+    const confusao = jwt.sign({ nome: "X" }, config.chavePublica, { algorithm: "HS256", subject: "X", issuer: "contas-api", audience: "listas" });
+    assert.equal((await chamar("GET", "/listas", { token: confusao })).status, 401);
+    const deOutroApp = jwt.sign({ nome: "X" }, config.segredo, { subject: "X", issuer: "extrato-api" });
+    assert.equal((await chamar("GET", "/listas", { token: deOutroApp })).status, 401);
   });
 });
 
@@ -85,8 +73,8 @@ describe("listas e itens", () => {
   let outroToken;
 
   before(async () => {
-    token = (await chamar("POST", "/auth/login", { corpo: { nome: "JOAO EMANOEL", senha: "segredo1" } })).dados.token;
-    outroToken = (await chamar("POST", "/auth/cadastro", { corpo: { nome: "Maria", senha: "segredo2" } })).dados.token;
+    token = tokenDe("JOAO EMANOEL");
+    outroToken = tokenDe("MARIA");
   });
 
   test("ciclo completo: criar, adicionar, marcar, remover item e excluir lista", async () => {
@@ -166,7 +154,7 @@ describe("sincronização (modo offline)", () => {
   const sincronizar = (operacoes, t = token) => chamar("POST", "/listas/sincronizar", { token: t, corpo: { operacoes } });
 
   before(async () => {
-    token = (await chamar("POST", "/auth/cadastro", { corpo: { nome: "Offline", senha: "segredo3" } })).dados.token;
+    token = tokenDe("OFFLINE");
   });
 
   test("exige login e uma lista de operações", async () => {
@@ -263,7 +251,7 @@ describe("sincronização (modo offline)", () => {
   });
 
   test("um usuário não sincroniza nas listas de outro", async () => {
-    const dono = (await chamar("POST", "/auth/login", { corpo: { nome: "JOAO EMANOEL", senha: "segredo1" } })).dados.token;
+    const dono = tokenDe("JOAO EMANOEL");
     const { dados } = await chamar("POST", "/listas", { token: dono, corpo: { nome: "alheia" } });
     const r = await sincronizar([nova({ tipo: "adicionarItem", listaId: dados.id, itemId: "intruso", nome: "x" })]);
     assert.deepEqual(r.dados.listas, []);

@@ -5,7 +5,7 @@
 // acesso direto do navegador às coleções do Listas.
 //
 // Estrutura:
-//   listas_usuarios/{NOME}                 { nome, senhaHash, criadoEm }
+//   listas_usuarios/{NOME}                 { nome, senhaHash, criadoEm }  só nas contas antigas (a contas-api lê a senha daqui)
 //   listas_usuarios/{NOME}/listas/{id}     { nome, formato, itens: [{ id, nome, marcado }], criadoEm, atualizadoEm }
 //   (formato: "itens" ou "lembretes"; listas antigas não têm o campo e são "itens")
 import { cert, getApps, initializeApp, applicationDefault } from "firebase-admin/app";
@@ -51,22 +51,6 @@ export function criarRepositorioFirestore(db = conectarFirestore()) {
   const listas = (usuarioId) => usuarios.doc(usuarioId).collection("listas");
 
   return {
-    async buscarUsuario(id) {
-      const snap = await usuarios.doc(id).get();
-      return snap.exists ? { id: snap.id, ...snap.data() } : null;
-    },
-
-    /** Cria o usuário; devolve false se o nome já existir (create() é atômico). */
-    async criarUsuario({ id, nome, senhaHash }) {
-      try {
-        await usuarios.doc(id).create({ nome, senhaHash, criadoEm: new Date() });
-        return true;
-      } catch (erro) {
-        if (erro.code === 6) return false; // ALREADY_EXISTS
-        throw erro;
-      }
-    },
-
     async listarListas(usuarioId) {
       const snap = await listas(usuarioId).orderBy("nome").get();
       return snap.docs.map(paraLista);

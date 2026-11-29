@@ -6,7 +6,6 @@ import { randomBytes } from "node:crypto";
 const copiar = (valor) => structuredClone(valor);
 
 export function criarRepositorioMemoria() {
-  const usuarios = new Map(); // id -> { id, nome, senhaHash }
   const listas = new Map(); // usuarioId -> Map(listaId -> lista)
 
   const doUsuario = (id) => {
@@ -15,16 +14,6 @@ export function criarRepositorioMemoria() {
   };
 
   return {
-    async buscarUsuario(id) {
-      return usuarios.has(id) ? copiar(usuarios.get(id)) : null;
-    },
-
-    async criarUsuario({ id, nome, senhaHash }) {
-      if (usuarios.has(id)) return false;
-      usuarios.set(id, { id, nome, senhaHash, criadoEm: new Date().toISOString() });
-      return true;
-    },
-
     async listarListas(usuarioId) {
       return [...doUsuario(usuarioId).values()]
         .sort((a, b) => a.nome.localeCompare(b.nome))

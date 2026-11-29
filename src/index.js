@@ -10,7 +10,7 @@ const repo = memoria
   ? (await import("./repositorios/memoria.js")).criarRepositorioMemoria()
   : (await import("./repositorios/firestore.js")).criarRepositorioFirestore();
 
-const app = criarApp({ repo, config: lerConfig({ permitirSegredoTemporario: memoria }) });
+const app = criarApp({ repo, config: lerConfig({ permitirSemChave: memoria }) });
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

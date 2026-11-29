@@ -15,6 +15,25 @@ front-end e o Firestore: o navegador nunca fala com o banco diretamente.
 | Sem limite de tentativas | 20 tentativas de login/cadastro a cada 15 min por IP |
 | Itens identificados pelo nome (dois iguais se confundiam) e regravação da lista inteira a cada clique | Cada item tem `id`; alterações em transação (dois aparelhos não sobrescrevem um ao outro) |
 
+## Login (conta única)
+
+Desde 2026-11-29 o login é feito pela [contas-api](https://github.com/jooemanoel/contas-api), a mesma
+conta do Questões e do Fatura. Esta API não guarda senhas nem emite tokens: só confere, com a
+**chave pública** da contas-api (`CONTAS_CHAVE_PUBLICA`), se o token é ES256, foi emitido por
+`contas-api` e vale para o app `listas` (`aud`). O id do usuário (`sub`) é o mesmo nome
+normalizado de antes, então os dados continuam onde estavam.
+
+- Quem já tinha conta aqui entra na contas-api com a senha de sempre: no primeiro login ela copia
+  a conta antiga.
+- Os tokens HS256 emitidos por esta API antes da mudança (emissor `listas-api`, 30 dias, sem
+  renovação) valem até vencer, **no máximo até 2026-12-29**. Depois disso, apague o `JWT_SECRET`
+  e o trecho de transição em `src/autenticacao.js`.
+- `POST /auth/login` e `POST /auth/cadastro` respondem `410` pedindo para atualizar o app.
+- A renovação do token (perto de vencer) é feita pelos apps na contas-api, em `POST /auth/renovar`.
+
+Para rodar tudo local sem credenciais: `cd ../contas-api && npm run dev:memoria` (porta 3001) mostra
+a chave pública; rode esta API com ela em `CONTAS_CHAVE_PUBLICA` e `npm run dev:memoria`.
+
 ## Comandos
 
 ```bash
@@ -22,8 +41,6 @@ npm install
 npm run dev:memoria   # sem credenciais: dados em memória (bom para testar o front-end)
 npm run dev           # com o Firestore (precisa do .env)
 npm test              # testes de ponta a ponta (usam o repositório em memória)
-npm run segredo       # gera um valor para JWT_SECRET
-npm run migrar        # simula a migração dos dados antigos (--gravar para aplicar)
 npm run regras        # publica o firestore.rules no Firebase
 ```
 
@@ -33,8 +50,7 @@ Todas recebem e devolvem JSON. Erros vêm como `{ "erro": "mensagem" }`.
 
 | Método | Caminho | Corpo | Resposta |
 |---|---|---|---|
-| POST | `/auth/cadastro` | `{ nome, senha }` | `201 { token, usuario }` |
-| POST | `/auth/login` | `{ nome, senha }` | `{ token, usuario }` |
+| POST | `/auth/cadastro`, `/auth/login` | — | `410`: o login é pela contas-api |
 | GET | `/auth/eu` | — | `{ usuario }` |
 | GET | `/listas` | — | `[lista]` (ordem alfabética) |
 | POST | `/listas` | `{ nome }` | `201 lista` |
@@ -93,34 +109,23 @@ e nomes de listas e itens ficam em maiúsculas.
    *Gerar nova chave privada*. Do JSON baixado, copie `project_id`, `client_email` e
    `private_key` para o `.env` (veja [.env.example](.env.example)). **Não** coloque o arquivo
    no repositório (o `.gitignore` já bloqueia os nomes padrão).
-2. `cp .env.example .env`, preencha, e gere o `JWT_SECRET` com `npm run segredo`.
+2. `cp .env.example .env` e preencha (a `CONTAS_CHAVE_PUBLICA` vem de `GET /chave-publica` da contas-api).
 
 ## Deploy na Vercel
 
 1. Importe o repositório na Vercel. O `vercel.json` fixa `"framework": null` (preset "Other"): sem isso a Vercel detecta Express e cria uma função para `src/index.js` (servidor local), que quebra a rota `/`.
-2. Em *Settings → Environment Variables*, cadastre: `JWT_SECRET`, `JWT_EXPIRES_IN`,
+2. Em *Settings → Environment Variables*, cadastre: `CONTAS_CHAVE_PUBLICA`, `JWT_SECRET` (só até 2026-12-29),
    `CORS_ORIGINS` (ex.: `https://jooemanoel.github.io`), `FIREBASE_PROJECT_ID`,
    `FIREBASE_CLIENT_EMAIL` e `FIREBASE_PRIVATE_KEY` (cole a chave inteira, com os `\n`).
 3. A API está em `https://listas-api-plum.vercel.app`; se o endereço mudar, ajuste o
    `.env.production` do listas-web.
-
-## Migração dos dados antigos
-
-```bash
-npm run migrar              # mostra quem seria migrado
-npm run migrar -- --gravar  # copia usuários (com hash da senha) e listas
-```
-
-O script **copia** de `usuarios` + coleção-por-usuário para `listas_usuarios/{NOME}/listas`,
-sem apagar nada. Pode rodar de novo: quem já foi migrado é pulado. Quem se cadastrar no app
-antigo depois da migração precisa de uma nova rodada.
 
 ## Fechar o banco (regras do Firestore)
 
 As regras ficam em [firestore.rules](firestore.rules) e são publicadas com `npm run regras`
 (usa o firebase-tools; na primeira vez rode `npx firebase-tools login`).
 
-- O firebase-admin **ignora** as regras: a API e o script de migração continuam funcionando
+- O firebase-admin **ignora** as regras: a API continua funcionando
   com o Listas fechado para o navegador.
 - As regras valem para o **projeto inteiro** (`testebd-80d9e`) e fecham **todo** o banco para o
   navegador. Só os servidores acessam, pelo firebase-admin:
@@ -137,13 +142,12 @@ Se algum app precisar ler direto do navegador, libere só a coleção dele no `f
 ```
 api/index.js                  entrada da função na Vercel
 src/app.js                    Express: CORS, JSON, rotas, tratamento de erros
-src/config.js                 variáveis de ambiente (falha cedo se faltar o JWT_SECRET)
-src/autenticacao.js           bcrypt, emissão e verificação do JWT
+src/config.js                 variáveis de ambiente (falha cedo se faltar a CONTAS_CHAVE_PUBLICA)
+src/autenticacao.js           conferência do token da contas-api (e dos antigos, até vencerem)
 src/validacao.js              normalização e limites dos dados recebidos
 src/routes/                   /auth e /listas
 src/repositorios/firestore.js acesso ao Firestore (firebase-admin)
 src/repositorios/memoria.js   mesma interface, em memória (testes e dev:memoria)
-scripts/migrar-dados-antigos.js
 test/api.test.js
 firestore.rules               regras do Firestore (projeto inteiro); firebase.json/.firebaserc para publicar
 ```
@@ -151,7 +155,5 @@ firestore.rules               regras do Firestore (projeto inteiro); firebase.js
 ## Limitações conhecidas
 
 - **Sair não invalida o token** no servidor: o aparelho apenas o descarta. Um token copiado
-  continua válido até expirar (`JWT_EXPIRES_IN`). Para derrubar todas as sessões, troque o `JWT_SECRET`.
-- O limite de tentativas é por instância da função; para um limite global seria preciso um
-  armazenamento compartilhado (ex.: Upstash Redis).
-- Não há troca de senha nem exclusão de conta.
+  continua válido até expirar. Para derrubar todas as sessões, troque o par de chaves da contas-api.
+- Não há exclusão de conta.

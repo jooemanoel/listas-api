@@ -1,28 +1,23 @@
 // Lê e valida as variáveis de ambiente uma única vez.
-// Falhar cedo (na inicialização) é melhor do que descobrir no primeiro login.
-import { randomBytes } from "node:crypto";
+// Falhar cedo (na inicialização) é melhor do que descobrir no primeiro acesso.
+import { lerChavePublica } from "./autenticacao.js";
 
-export function lerConfig({ permitirSegredoTemporario = false } = {}) {
-  let segredo = process.env.JWT_SECRET ?? "";
-
-  if (segredo.length < 32) {
-    if (!permitirSegredoTemporario) {
-      throw new Error(
-        "JWT_SECRET ausente ou curto demais (mínimo 32 caracteres). Gere um com: npm run segredo"
-      );
+export function lerConfig({ permitirSemChave = false } = {}) {
+  const chavePublica = lerChavePublica();
+  if (!chavePublica) {
+    if (!permitirSemChave) {
+      throw new Error("CONTAS_CHAVE_PUBLICA ausente: copie a chave pública da contas-api (GET /chave-publica)");
     }
-    segredo = randomBytes(48).toString("base64url");
-    console.warn("aviso: JWT_SECRET não definido; usando um segredo temporário (só para desenvolvimento)");
+    console.warn("aviso: CONTAS_CHAVE_PUBLICA não definida; ninguém consegue entrar (rode a contas-api com --memoria e copie a chave que ela mostra)");
   }
+
+  // Só para os tokens antigos, emitidos por esta API antes da conta única (ver autenticacao.js).
+  const segredo = (process.env.JWT_SECRET ?? "").length >= 32 ? process.env.JWT_SECRET : null;
 
   const origens = (process.env.CORS_ORIGINS ?? "http://localhost:5173")
     .split(",")
     .map((o) => o.trim().replace(/\/$/, ""))
     .filter(Boolean);
 
-  return {
-    segredo,
-    validade: process.env.JWT_EXPIRES_IN || "30d",
-    origens,
-  };
+  return { chavePublica, segredo, origens };
 }
